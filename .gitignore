@@ -8,3 +8,9 @@ server/data/reports/*
 !server/data/reports/.gitkeep
 .env
 *.log
+
+# Scan output and generated audit data contain account and resource IDs. Never commit them.
+audit-page/output/
+audit-page/site/audit-data.js
+*.prowler.csv
+prowler-output*/
