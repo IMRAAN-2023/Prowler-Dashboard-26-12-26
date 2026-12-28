@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Sign in · Shellkode Security Command Center</title>
+<link rel="icon" href="/assets/shellkode-logo.png">
+<script>try { if (localStorage.getItem("sh-theme") === "light") document.documentElement.setAttribute("data-theme", "light"); } catch (e) {}</script>
+<link rel="stylesheet" href="/assets/site.css">
+</head>
+<body class="login-body">
+  <div class="orb a"></div>
+  <div class="orb b"></div>
+
+  <main class="login-card">
+    <a class="brand" href="/" aria-label="Shellkode">
+      <img src="/assets/shellkode-logo.png" alt="Shellkode">
+    </a>
+    <h1>Security &amp; Cost Command Center</h1>
+    <p class="lead">Sign in to view the security posture, billing, and resource inventory for this AWS account.</p>
+
+    <form id="loginForm" autocomplete="on" novalidate>
+      <div class="field-group">
+        <label for="user">Username</label>
+        <input id="user" name="username" type="text" value="viewer" readonly aria-readonly="true">
+      </div>
+      <div class="field-group">
+        <label for="pass">Password</label>
+        <input id="pass" name="password" type="password" autocomplete="current-password" required autofocus>
+      </div>
+      <button class="submit" id="submitBtn" type="submit">Sign in</button>
+      <div class="err" id="err" role="alert">Incorrect password. Try again.</div>
+    </form>
+
+    <div class="login-foot">Read-only view · Sessions expire after 8 hours</div>
+  </main>
+
+<script>
+const form = document.getElementById("loginForm");
+const btn = document.getElementById("submitBtn");
+const err = document.getElementById("err");
+const pass = document.getElementById("pass");
+
+form.addEventListener("submit", async e => {
+  e.preventDefault();
+  err.classList.remove("show");
+  if (!pass.value) { pass.focus(); return; }
+  btn.disabled = true; btn.textContent = "Signing in…";
+  try {
+    const res = await fetch("/auth/login", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: pass.value })
+    });
+    if (res.ok) {
+      btn.textContent = "Welcome";
+      location.href = "/";
+      return;
+    }
+    err.textContent = res.status === 401 ? "Incorrect password. Try again." : "Sign-in is unavailable right now. Try again shortly.";
+    err.classList.add("show");
+  } catch (ex) {
+    err.textContent = "Network error. Check your connection and try again.";
+    err.classList.add("show");
+  } finally {
+    if (btn.textContent !== "Welcome") { btn.disabled = false; btn.textContent = "Sign in"; }
+    pass.value = ""; pass.focus();
+  }
+});
+</script>
+</body>
+</html>

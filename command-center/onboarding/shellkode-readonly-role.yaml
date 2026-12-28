@@ -1,0 +1,61 @@
+﻿AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  Read-only role that lets the Shellkode security service read security posture, cost,
+  inventory, and audit data from this account. Creates no users, keys, or write permissions.
+
+Parameters:
+  HubAccountId:
+    Type: String
+    Default: "<hub-account-id>"
+    AllowedPattern: "^[0-9]{12}$"
+    Description: AWS account ID of the Shellkode hub account that assumes this role.
+  ExternalId:
+    Type: String
+    NoEcho: true
+    MinLength: 8
+    MaxLength: 128
+    AllowedPattern: "^[A-Za-z0-9_+=,.@:/-]+$"
+    Description: Client-specific external ID provided by Shellkode. Protects against confused-deputy access.
+  RoleName:
+    Type: String
+    Default: ShellkodeReadOnly
+    Description: Name of the role to create.
+
+Resources:
+  ShellkodeReadOnlyRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Ref RoleName
+      Description: Read-only access for Shellkode security reporting.
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub "arn:aws:iam::${HubAccountId}:root"
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                sts:ExternalId: !Ref ExternalId
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/SecurityAudit
+        - arn:aws:iam::aws:policy/job-function/ViewOnlyAccess
+        - arn:aws:iam::aws:policy/AWSSecurityHubReadOnlyAccess
+        - arn:aws:iam::aws:policy/AmazonInspector2ReadOnlyAccess
+        - arn:aws:iam::aws:policy/AmazonGuardDutyReadOnlyAccess
+        - arn:aws:iam::aws:policy/AWSBillingReadOnlyAccess
+      Tags:
+        - Key: managed-by
+          Value: shellkode
+        - Key: purpose
+          Value: read-only-security-reporting
+
+Outputs:
+  RoleArn:
+    Description: Send this ARN to Shellkode. Together with the external ID, it allows read-only collection.
+    Value: !GetAtt ShellkodeReadOnlyRole.Arn
+  AccountId:
+    Description: The account this role lives in.
+    Value: !Ref AWS::AccountId
+

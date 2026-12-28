@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Overview · Shellkode Security Command Center</title>
+<link rel="icon" href="/assets/shellkode-logo.png">
+<link rel="stylesheet" href="/assets/site.css">
+</head>
+<body>
+<header class="topbar" id="topbar"></header>
+
+<main class="wrap">
+  <section class="hero">
+    <div style="flex:1; position:relative; z-index:1">
+      <div class="eyebrow">Shellkode · AWS security, cost and inventory</div>
+      <h1>Security Command Center</h1>
+      <p id="heroText">Live posture across findings, spend, and resources for this AWS account.</p>
+      <div id="heroPills"></div>
+    </div>
+    <div class="gauge" title="Risk index = 5 x Critical + 2 x High + 1 x Medium + 0.2 x Low, capped at 100. Lower is better.">
+      <svg viewBox="0 0 170 170"><circle class="track" cx="85" cy="85" r="54"/><circle class="val" id="ring" cx="85" cy="85" r="54"/></svg>
+      <div class="c"><div class="n" id="riskNum">0</div><div class="l" id="riskLabel">Risk index</div></div>
+    </div>
+  </section>
+
+  <div class="kpis" id="kpis"></div>
+
+  <div class="grid3">
+    <section class="panel">
+      <h2>Severity mix</h2>
+      <div class="hint">Click a severity to open the Security page filtered to it.</div>
+      <div class="donut-wrap">
+        <div class="donut" id="donut"><div class="hole"><b id="donutTotal">0</b><span class="muted" style="font-size:12px">active findings</span></div></div>
+        <div class="legend" id="legend"></div>
+      </div>
+    </section>
+    <section class="panel">
+      <h2>Most urgent findings</h2>
+      <div class="hint">Critical and high findings first. Click one to open it on the Security page.</div>
+      <div id="urgent"></div>
+    </section>
+  </div>
+
+  <section class="panel">
+    <h2>Spend trend · last 30 days</h2>
+    <div class="hint">Daily spend across all services (AWS Cost Explorer). Open the Cost page to drill into services.</div>
+    <div class="chart" id="trend"></div>
+    <div class="axis"><span id="axStart"></span><span id="axEnd"></span></div>
+  </section>
+
+  <div class="grid2">
+    <a class="panel" href="/security.html" style="text-decoration:none">
+      <h2>Security findings →</h2>
+      <div class="hint">Every active finding with severity, source, affected resource, and remediation steps.</div>
+    </a>
+    <a class="panel" href="/cost.html" style="text-decoration:none">
+      <h2>Cost analysis →</h2>
+      <div class="hint">Spend by service, daily trend, and the usage types driving each service's bill.</div>
+    </a>
+    <a class="panel" href="/inventory.html" style="text-decoration:none">
+      <h2>Resource inventory →</h2>
+      <div class="hint">Every recorded resource in this region, by type, with tags and IDs.</div>
+    </a>
+    <a class="panel" href="/services.html" style="text-decoration:none">
+      <h2>Service guide →</h2>
+      <div class="hint">What each AWS security and cost service does, and what it costs in this account.</div>
+    </a>
+  </div>
+
+  <footer>Read-only snapshot · Sources: AWS Security Hub, AWS Cost Explorer, AWS Config</footer>
+</main>
+
+<script src="/data.js"></script>
+<script src="/assets/common.js"></script>
+<script>
+const D = SH.data();
+const findings = D.findings || [];
+const cost = D.cost || {};
+const inv = D.inventory || {};
+SH.nav("overview");
+
+document.getElementById("heroPills").innerHTML = [
+  "Read-only access", `${findings.length} active findings`, `${(inv.items || []).length} resources`
+].map(p => `<span class="pill">${SH.esc(p)}</span>`).join("");
+document.getElementById("heroText").textContent =
+  `Snapshot ${D.meta && D.meta.generated ? D.meta.generated : ""} · Region ${D.meta && D.meta.region ? D.meta.region : ""}`;
+
+SH.setGauge("ring", "riskNum", "riskLabel", SH.risk(findings));
+
+// KPI tiles
+const c = SH.sevCounts(findings);
+const mtd = cost.ok && cost.rows ? [].concat(cost.rows).filter(r => r.date >= SH.monthStart()).reduce((s, r) => s + r.amount, 0) : null;
+document.getElementById("kpis").innerHTML = [
+  SH.kpi("Active findings", findings.length, `across ${new Set(findings.map(f => f.source)).size} sources`, "#00aeef"),
+  SH.kpi("Critical + high", (c.CRITICAL || 0) + (c.HIGH || 0), "address these first", "#ff4d6d"),
+  SH.kpi("Resources", (inv.items || []).length, `${new Set((inv.items || []).map(i => i.type)).size} types recorded`, "#8b5cf6"),
+  SH.kpi("Month-to-date spend", mtd == null ? "n/a" : SH.money(mtd), "AWS Cost Explorer", "#34d399")
+].join("");
+
+// Donut
+const total = findings.length;
+let acc = 0; const stops = [];
+SH.SEV.forEach(s => {
+  const n = c[s] || 0; if (!n) return;
+  stops.push(`${SH.SEV_COLOR[s]} ${(acc / total * 360).toFixed(2)}deg ${((acc + n) / total * 360).toFixed(2)}deg`);
+  acc += n;
+});
+document.getElementById("donut").style.background = total ? `conic-gradient(${stops.join(", ")})` : "#1a2844";
+SH.countUp(document.getElementById("donutTotal"), total, "donut-total");
+document.getElementById("legend").innerHTML = SH.SEV.map(s => `
+  <a class="leg" href="/security.html?severity=${s}" style="text-decoration:none;color:inherit">
+    <span class="dot" style="background:${SH.SEV_COLOR[s]}"></span>
+    <span>${s.charAt(0) + s.slice(1).toLowerCase()}</span>
+    <span class="cnt">${c[s] || 0}</span>
+  </a>`).join("");
+
+// Most urgent findings
+const urgent = findings.filter(f => f.severity === "CRITICAL" || f.severity === "HIGH")
+  .sort((a, b) => SH.RANK[a.severity] - SH.RANK[b.severity]).slice(0, 6);
+document.getElementById("urgent").innerHTML = urgent.length ? urgent.map(f => `
+  <a class="list-item" href="/security.html?id=${encodeURIComponent(f.id)}" style="text-decoration:none;color:inherit">
+    <span class="sev ${f.severity}">${f.severity}</span>
+    <div><div class="t">${SH.esc(f.title)}</div><div class="s">${SH.esc(f.source)} · ${SH.esc(f.resourceType)}</div></div>
+  </a>`).join("") : `<div class="empty">No critical or high findings.</div>`;
+
+// 30-day spend trend
+const rows = [].concat(cost.rows || []);
+const byDay = {};
+rows.forEach(r => byDay[r.date] = (byDay[r.date] || 0) + r.amount);
+const days = Object.keys(byDay).sort();
+const vals = days.map(d => byDay[d]);
+const dmax = Math.max(...vals, 0.000001);
+document.getElementById("trend").innerHTML = days.length
+  ? days.map((d, i) => `<div class="b" data-h="${(vals[i] / dmax * 100).toFixed(1)}" title="${d}: ${SH.money(vals[i])}"></div>`).join("")
+  : `<div class="empty" style="margin:auto">No spend recorded yet.</div>`;
+document.getElementById("axStart").textContent = days[0] || "";
+document.getElementById("axEnd").textContent = days[days.length - 1] || "";
+SH.animateBars(document);
+</script>
+</body>
+</html>

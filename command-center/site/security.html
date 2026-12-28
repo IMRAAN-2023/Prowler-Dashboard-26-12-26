@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Security findings · Shellkode</title>
+<link rel="icon" href="/assets/shellkode-logo.png">
+<link rel="stylesheet" href="/assets/site.css">
+</head>
+<body>
+<header class="topbar" id="topbar"></header>
+
+<main class="wrap">
+  <div class="page-head">
+    <div>
+      <div class="eyebrow">Security posture</div>
+      <h1>Security findings</h1>
+      <p class="lead">Every active finding from Security Hub, Inspector, GuardDuty, and the Security Hub standards. Filter by severity or source, then open a finding for the recommended fix.</p>
+    </div>
+    <div class="meta" id="snapshot"></div>
+  </div>
+
+  <div class="kpis" id="kpis"></div>
+
+  <div class="grid3">
+    <section class="panel">
+      <h2>Severity</h2>
+      <div class="hint">Click to filter the table.</div>
+      <div id="legend"></div>
+    </section>
+    <section class="panel">
+      <h2>By source</h2>
+      <div class="hint">Bars show the severity mix inside each source. Click a source to filter.</div>
+      <div id="sources"></div>
+    </section>
+  </div>
+
+  <section class="panel">
+    <h2>All active findings</h2>
+    <div class="hint">Click a column heading to sort. Click a row for details.</div>
+    <div class="toolbar">
+      <input type="search" id="search" placeholder="Search title, resource ID, control ID, or source">
+      <button class="btn" id="clearBtn">Clear filters</button>
+    </div>
+    <div class="chips" id="chips"></div>
+    <div class="tablewrap">
+      <table>
+        <thead><tr>
+          <th data-key="severity">Severity</th><th data-key="title">Finding</th><th data-key="source">Source</th><th data-key="resourceType">Resource type</th><th data-key="updatedAt">Updated</th>
+        </tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div class="note" id="countLine"></div>
+  </section>
+
+  <footer>Read-only snapshot · Sources: AWS Security Hub, Amazon Inspector, Amazon GuardDuty</footer>
+</main>
+
+<script src="/data.js"></script>
+<script src="/assets/common.js"></script>
+<script>
+const D = SH.data();
+const F = D.findings || [];
+SH.nav("security");
+const modal = SH.modal();
+document.getElementById("snapshot").textContent = `Snapshot ${D.meta && D.meta.generated ? D.meta.generated : ""} · ${F.length} active`;
+
+const st = { sev: null, source: null, q: "", sortKey: "severity", sortDir: 1 };
+const qs = new URLSearchParams(location.search);
+if (qs.get("severity")) st.sev = qs.get("severity");
+
+const c = SH.sevCounts(F);
+document.getElementById("kpis").innerHTML = [
+  SH.kpi("Total active", F.length, "", "#00aeef"),
+  SH.kpi("Critical", c.CRITICAL || 0, "highest priority", "#ff4d6d"),
+  SH.kpi("High", c.HIGH || 0, "fix next", "#ff8a3d"),
+  SH.kpi("Medium / low", (c.MEDIUM || 0) + (c.LOW || 0), "plan and schedule", "#ffd166")
+].join("");
+
+function matches(f) {
+  if (st.sev && f.severity !== st.sev) return false;
+  if (st.source && f.source !== st.source) return false;
+  if (st.q) {
+    const hay = [f.title, f.source, f.controlId, f.resourceType, ...f.resources.map(r => r.id)].join(" ").toLowerCase();
+    if (!hay.includes(st.q)) return false;
+  }
+  return true;
+}
+
+function renderLegend() {
+  document.getElementById("legend").innerHTML = SH.SEV.map(s => `
+    <div class="leg ${st.sev === s ? "active" : ""}" data-sev="${s}" style="display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:10px;cursor:pointer">
+      <span class="dot" style="background:${SH.SEV_COLOR[s]}"></span>
+      <span>${s.charAt(0) + s.slice(1).toLowerCase()}</span>
+      <span style="margin-left:auto;font-weight:700">${c[s] || 0}</span>
+    </div>`).join("");
+  document.querySelectorAll("#legend [data-sev]").forEach(el => el.onclick = () => {
+    st.sev = st.sev === el.dataset.sev ? null : el.dataset.sev; refresh();
+  });
+}
+
+function renderSources() {
+  const groups = {};
+  F.forEach(f => (groups[f.source] ||= []).push(f));
+  const list = Object.entries(groups).sort((a, b) => b[1].length - a[1].length);
+  document.getElementById("sources").innerHTML = list.map(([name, arr]) => {
+    const sc = SH.sevCounts(arr);
+    const segs = SH.SEV.filter(s => sc[s]).map(s => `<i style="width:${(sc[s] / arr.length * 100).toFixed(1)}%;background:${SH.SEV_COLOR[s]}" title="${s}: ${sc[s]}"></i>`).join("");
+    return `<div class="row ${st.source === name ? "active" : ""}" data-name="${SH.esc(name)}">
+      <span class="nm" title="${SH.esc(name)}">${SH.esc(name)}</span>
+      <span class="stack">${segs}</span>
+      <span class="amt" style="min-width:36px">${arr.length}</span></div>`;
+  }).join("") || `<div class="empty">No findings.</div>`;
+  document.querySelectorAll("#sources .row").forEach(r => r.onclick = () => {
+    st.source = st.source === r.dataset.name ? null : r.dataset.name; refresh();
+  });
+}
+
+function renderTable() {
+  const rows = F.filter(matches).sort((a, b) => {
+    let av, bv;
+    if (st.sortKey === "severity") { av = SH.RANK[a.severity]; bv = SH.RANK[b.severity]; }
+    else { av = String(a[st.sortKey] || "").toLowerCase(); bv = String(b[st.sortKey] || "").toLowerCase(); }
+    return av < bv ? -1 * st.sortDir : av > bv ? st.sortDir : 0;
+  });
+  document.getElementById("rows").innerHTML = rows.length ? rows.map(f => `
+    <tr data-id="${SH.esc(f.id)}">
+      <td><span class="sev ${f.severity}">${f.severity}</span></td>
+      <td>${SH.esc(f.title)}</td>
+      <td>${SH.esc(f.source)}</td>
+      <td>${SH.esc(f.resourceType)}</td>
+      <td>${SH.esc(SH.fmtDate(f.updatedAt))}</td></tr>`).join("")
+    : `<tr><td colspan="5" class="empty">No findings match these filters.</td></tr>`;
+  document.querySelectorAll("#rows tr[data-id]").forEach(tr => tr.onclick = () => openDetail(tr.dataset.id));
+  document.getElementById("countLine").textContent = `Showing ${rows.length} of ${F.length} findings`;
+  document.querySelectorAll("th[data-key]").forEach(th => {
+    const on = th.dataset.key === st.sortKey;
+    th.classList.toggle("sorted", on);
+    th.textContent = th.textContent.replace(/\s[▲▼]$/, "") + (on ? (st.sortDir === 1 ? " ▲" : " ▼") : "");
+  });
+}
+
+function renderChips() {
+  const chips = [];
+  if (st.sev) chips.push(["severity", st.sev]);
+  if (st.source) chips.push(["source", st.source]);
+  if (st.q) chips.push(["search", st.q]);
+  document.getElementById("chips").innerHTML = chips.map(([k, v]) =>
+    `<span class="chip">${k}: ${SH.esc(v)}<button data-k="${k}" aria-label="Remove">&times;</button></span>`).join("");
+  document.querySelectorAll("#chips button").forEach(b => b.onclick = () => {
+    if (b.dataset.k === "severity") st.sev = null;
+    if (b.dataset.k === "source") st.source = null;
+    if (b.dataset.k === "search") { st.q = ""; document.getElementById("search").value = ""; }
+    refresh();
+  });
+}
+
+function openDetail(id) {
+  const f = F.find(x => x.id === id);
+  if (!f) return;
+  const res = f.resources.length ? f.resources.map(r =>
+    `<li><code>${SH.esc(r.id)}</code> <span class="muted">${SH.esc(r.type)}${r.region ? " · " + SH.esc(r.region) : ""}</span></li>`).join("")
+    : `<li class="muted">No resource attached.</li>`;
+  modal.open(`
+    <div class="mhead">
+      <div><span class="sev ${f.severity}">${f.severity}</span><h3>${SH.esc(f.title)}</h3></div>
+      <button class="x" aria-label="Close" onclick="document.getElementById('ov').classList.remove('open')">&times;</button>
+    </div>
+    <div class="mbody">
+      <div class="fields">
+        <div class="field"><div class="k">Source</div><div class="v">${SH.esc(f.source)}</div></div>
+        <div class="field"><div class="k">Control ID</div><div class="v">${SH.esc(f.controlId) || "<span class='muted'>n/a</span>"}</div></div>
+        <div class="field"><div class="k">Compliance</div><div class="v">${SH.esc(f.compliance) || "<span class='muted'>n/a</span>"}</div></div>
+        <div class="field"><div class="k">Workflow</div><div class="v">${SH.esc(f.workflow)}</div></div>
+        <div class="field"><div class="k">First observed</div><div class="v">${SH.esc(SH.fmtDate(f.firstObserved))}</div></div>
+        <div class="field"><div class="k">Last updated</div><div class="v">${SH.esc(SH.fmtDate(f.updatedAt))}</div></div>
+      </div>
+      <h4>What this means</h4>
+      <p>${SH.esc(f.description) || "<span class='muted'>No description provided.</span>"}</p>
+      <h4>Affected resources</h4>
+      <ul>${res}</ul>
+      <h4>Recommended action</h4>
+      <p>${SH.esc(f.remediation) || "<span class='muted'>No remediation text provided.</span>"}</p>
+      ${f.remediationUrl ? `<a class="cta" href="${SH.esc(f.remediationUrl)}" target="_blank" rel="noopener">Remediation guidance</a>` : ""}
+      <a class="cta ghost" href="https://${SH.esc((D.meta && D.meta.region) || "ap-south-1")}.console.aws.amazon.com/securityhub/home#/findings" target="_blank" rel="noopener">Open in Security Hub</a>
+    </div>`);
+}
+
+function refresh() { renderLegend(); renderSources(); renderTable(); renderChips(); SH.animateBars(document); }
+
+document.getElementById("search").addEventListener("input", e => { st.q = e.target.value.trim().toLowerCase(); refresh(); });
+document.getElementById("clearBtn").onclick = () => {
+  Object.assign(st, { sev: null, source: null, q: "" });
+  document.getElementById("search").value = ""; refresh();
+};
+document.querySelectorAll("th[data-key]").forEach(th => th.onclick = () => {
+  const k = th.dataset.key;
+  if (st.sortKey === k) st.sortDir *= -1; else { st.sortKey = k; st.sortDir = 1; }
+  renderTable();
+});
+
+refresh();
+if (qs.get("id")) openDetail(qs.get("id"));
+</script>
+</body>
+</html>

@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Security audit · Shellkode</title>
+<link rel="icon" href="/assets/shellkode-logo.png">
+<link rel="stylesheet" href="/assets/site.css">
+</head>
+<body>
+<header class="topbar" id="topbar"></header>
+
+<main class="wrap">
+  <div class="page-head">
+    <div>
+      <div class="eyebrow">Prowler CIS and AWS best-practice audit</div>
+      <h1>Security audit findings</h1>
+      <p class="lead">Every failing Prowler check in this account, with the risk, the remediation steps, and the cost and infrastructure impact of each fix. Start with critical and high findings.</p>
+    </div>
+    <div class="meta" id="snapshot"></div>
+  </div>
+
+  <div class="kpis" id="kpis"></div>
+
+  <div class="grid3">
+    <section class="panel">
+      <h2>Severity</h2>
+      <div class="hint">Click a severity to filter the table.</div>
+      <div id="sevList"></div>
+    </section>
+    <section class="panel">
+      <h2>Fix these first</h2>
+      <div class="hint">Critical and high checks. Click one to open its remediation steps.</div>
+      <div id="urgent"></div>
+    </section>
+  </div>
+
+  <section class="panel">
+    <h2>Failing checks by service</h2>
+    <div class="hint">Click a service to filter. Bars show the severity mix within each service.</div>
+    <div id="services"></div>
+  </section>
+
+  <section class="panel">
+    <h2>All failing checks</h2>
+    <div class="hint">Click a column heading to sort. Click a row for the risk and remediation steps.</div>
+    <div class="toolbar">
+      <input type="search" id="search" placeholder="Search check, service, or resource">
+      <button class="btn" id="clearBtn">Clear filters</button>
+    </div>
+    <div class="chips" id="chips"></div>
+    <div class="tablewrap">
+      <table>
+        <thead><tr>
+          <th data-key="severity">Severity</th><th data-key="title">Check</th><th data-key="service">Service</th><th data-key="resource">Resource</th><th data-key="region">Region</th>
+        </tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div class="note" id="countLine"></div>
+  </section>
+
+  <footer>Source: Prowler (read-only scan with the kiro-readonly profile). Remediation text comes from the Prowler Hub knowledge base.</footer>
+</main>
+
+<script src="/audit-data.js"></script>
+<script src="/assets/common.js"></script>
+<script>
+const A = window.AUDIT || { findings: [], passedCount: 0, regions: [] };
+const F = A.findings || [];
+SH.nav("audit");
+
+const SERVICE_NAMES = {
+  s3: "Amazon S3", iam: "IAM", cloudwatch: "CloudWatch", guardduty: "GuardDuty", cloudtrail: "CloudTrail",
+  cloudfront: "CloudFront", awslambda: "Lambda", organizations: "Organizations", sagemaker: "SageMaker",
+  bedrock: "Bedrock", accessanalyzer: "Access Analyzer", vpc: "VPC", ec2: "EC2", securityhub: "Security Hub",
+  inspector2: "Inspector", config: "AWS Config", kms: "KMS", ssm: "Systems Manager", rds: "RDS", ecr: "ECR"
+};
+const svcName = s => SERVICE_NAMES[s] || s;
+
+document.getElementById("snapshot").textContent =
+  `Generated ${A.generatedAt ? new Date(A.generatedAt).toLocaleString() : ""} · ${SH.maskAcct(A.accountId)} · Regions ${(A.regions || []).join(", ")}`;
+
+const c = SH.sevCounts(F);
+const services = {};
+F.forEach(f => (services[f.service] ||= []).push(f));
+document.getElementById("kpis").innerHTML = [
+  SH.kpi("Failing checks", F.length, `${Object.keys(services).length} services affected`, "#00aeef"),
+  SH.kpi("Critical", c.CRITICAL || 0, "fix immediately", "#ff4d6d"),
+  SH.kpi("High", c.HIGH || 0, "fix next", "#ff8a3d"),
+  SH.kpi("Passing checks", A.passedCount || 0, "for comparison", "#34d399")
+].join("");
+
+const st = { sev: null, service: null, q: "", sortKey: "severity", sortDir: 1 };
+const modal = SH.modal();
+
+function matches(f) {
+  if (st.sev && f.severity !== st.sev) return false;
+  if (st.service && f.service !== st.service) return false;
+  if (st.q) {
+    const hay = [f.title, f.service, svcName(f.service), f.resource, f.resourceId, f.region].join(" ").toLowerCase();
+    if (!hay.includes(st.q)) return false;
+  }
+  return true;
+}
+
+function renderSev() {
+  document.getElementById("sevList").innerHTML = SH.SEV.filter(s => s !== "INFORMATIONAL").map(s => `
+    <div class="leg ${st.sev === s ? "active" : ""}" data-sev="${s}" style="display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:10px;cursor:pointer">
+      <span class="dot" style="background:${SH.SEV_COLOR[s]}"></span>
+      <span>${s.charAt(0) + s.slice(1).toLowerCase()}</span>
+      <span style="margin-left:auto;font-weight:700">${c[s] || 0}</span>
+    </div>`).join("");
+  document.querySelectorAll("#sevList [data-sev]").forEach(el => el.onclick = () => {
+    st.sev = st.sev === el.dataset.sev ? null : el.dataset.sev; refresh();
+  });
+}
+
+function renderUrgent() {
+  const list = F.filter(f => f.severity === "CRITICAL" || f.severity === "HIGH").slice(0, 8);
+  document.getElementById("urgent").innerHTML = list.length ? list.map(f => `
+    <div class="list-item" data-id="${f.id}">
+      <span class="sev ${f.severity}">${f.severity}</span>
+      <div><div class="t">${SH.esc(f.title)}</div><div class="s">${SH.esc(svcName(f.service))} · ${SH.esc(f.region)}</div></div>
+    </div>`).join("") : `<div class="empty">No critical or high checks failing.</div>`;
+  document.querySelectorAll("#urgent [data-id]").forEach(el => el.onclick = () => openDetail(el.dataset.id));
+}
+
+function renderServices() {
+  const list = Object.entries(services).sort((a, b) => b[1].length - a[1].length);
+  const max = list.length ? list[0][1].length : 1;
+  document.getElementById("services").innerHTML = list.map(([name, arr]) => {
+    const sc = SH.sevCounts(arr);
+    const segs = ["CRITICAL", "HIGH", "MEDIUM", "LOW"].filter(s => sc[s]).map(s =>
+      `<i style="width:${(sc[s] / arr.length * 100).toFixed(1)}%;background:${SH.SEV_COLOR[s]}" title="${s}: ${sc[s]}"></i>`).join("");
+    return `<div class="row ${st.service === name ? "active" : ""}" data-svc="${SH.esc(name)}">
+      <span class="nm">${SH.esc(svcName(name))}</span>
+      <span class="stack" style="flex:1">${segs}</span>
+      <span class="amt" style="min-width:40px">${arr.length}</span></div>`;
+  }).join("");
+  document.querySelectorAll("#services [data-svc]").forEach(el => el.onclick = () => {
+    st.service = st.service === el.dataset.svc ? null : el.dataset.svc; refresh();
+  });
+}
+
+function renderTable() {
+  const rows = F.filter(matches).sort((a, b) => {
+    let av, bv;
+    if (st.sortKey === "severity") { av = SH.RANK[a.severity]; bv = SH.RANK[b.severity]; }
+    else { av = String(a[st.sortKey] || "").toLowerCase(); bv = String(b[st.sortKey] || "").toLowerCase(); }
+    return av < bv ? -1 * st.sortDir : av > bv ? st.sortDir : 0;
+  });
+  document.getElementById("rows").innerHTML = rows.length ? rows.map(f => `
+    <tr data-id="${f.id}">
+      <td><span class="sev ${f.severity}">${f.severity}</span></td>
+      <td>${SH.esc(f.title)}</td>
+      <td>${SH.esc(svcName(f.service))}</td>
+      <td><code>${SH.esc(f.resource || "")}</code></td>
+      <td>${SH.esc(f.region)}</td></tr>`).join("")
+    : `<tr><td colspan="5" class="empty">No checks match these filters.</td></tr>`;
+  document.querySelectorAll("#rows tr[data-id]").forEach(tr => tr.onclick = () => openDetail(tr.dataset.id));
+  document.getElementById("countLine").textContent = `Showing ${rows.length} of ${F.length} failing checks`;
+  document.querySelectorAll("th[data-key]").forEach(th => {
+    const on = th.dataset.key === st.sortKey;
+    th.classList.toggle("sorted", on);
+    th.textContent = th.textContent.replace(/\s[▲▼]$/, "") + (on ? (st.sortDir === 1 ? " ▲" : " ▼") : "");
+  });
+}
+
+function renderChips() {
+  const chips = [];
+  if (st.sev) chips.push(["severity", st.sev]);
+  if (st.service) chips.push(["service", svcName(st.service)]);
+  if (st.q) chips.push(["search", st.q]);
+  document.getElementById("chips").innerHTML = chips.map(([k, v]) =>
+    `<span class="chip">${k}: ${SH.esc(v)}<button data-k="${k}" aria-label="Remove">&times;</button></span>`).join("");
+  document.querySelectorAll("#chips button").forEach(b => b.onclick = () => {
+    if (b.dataset.k === "severity") st.sev = null;
+    if (b.dataset.k === "service") st.service = null;
+    if (b.dataset.k === "search") { st.q = ""; document.getElementById("search").value = ""; }
+    refresh();
+  });
+}
+
+function openDetail(id) {
+  const f = F.find(x => x.id === id);
+  if (!f) return;
+  const block = (label, text) => `<h4>${label}</h4><div class="md">${md(text) || "<span class='muted'>Not provided by Prowler for this check.</span>"}</div>`;
+  modal.open(`
+    <div class="mhead">
+      <div><span class="sev ${f.severity}">${f.severity}</span><h3>${SH.esc(f.title)}</h3></div>
+      <button class="x" aria-label="Close" onclick="document.getElementById('ov').classList.remove('open')">&times;</button>
+    </div>
+    <div class="mbody">
+      <div class="fields">
+        <div class="field"><div class="k">Service</div><div class="v">${SH.esc(svcName(f.service))}</div></div>
+        <div class="field"><div class="k">Region</div><div class="v">${SH.esc(f.region)}</div></div>
+        <div class="field"><div class="k">Resource</div><div class="v"><code>${SH.esc(f.resource || f.resourceId || "")}</code></div></div>
+        <div class="field"><div class="k">Finding ID</div><div class="v">${SH.esc(f.id)}</div></div>
+      </div>
+      ${block("Risk", f.risk)}
+      ${block("Recommended remediation", f.remediation)}
+      ${block("Cost impact of the fix", f.costImpact)}
+      ${block("Infrastructure impact of the fix", f.infraImpact)}
+    </div>`);
+}
+
+// Minimal Markdown for remediation text: escape first, then apply bold, code, and bullet lists.
+function md(text) {
+  if (!text) return "";
+  const lines = SH.esc(text).split(/\r?\n/);
+  let html = "", inList = false;
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (line.startsWith("- ")) {
+      if (!inList) { html += "<ul>"; inList = true; }
+      html += `<li>${inline(line.slice(2))}</li>`;
+    } else {
+      if (inList) { html += "</ul>"; inList = false; }
+      if (line) html += `<p>${inline(line)}</p>`;
+    }
+  }
+  if (inList) html += "</ul>";
+  return html;
+  function inline(s) {
+    return s.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/`(.+?)`/g, "<code>$1</code>");
+  }
+}
+
+function refresh() { renderSev(); renderUrgent(); renderServices(); renderTable(); renderChips(); SH.animateBars(document); }
+
+document.getElementById("search").addEventListener("input", e => { st.q = e.target.value.trim().toLowerCase(); refresh(); });
+document.getElementById("clearBtn").onclick = () => {
+  Object.assign(st, { sev: null, service: null, q: "" });
+  document.getElementById("search").value = ""; refresh();
+};
+document.querySelectorAll("th[data-key]").forEach(th => th.onclick = () => {
+  const k = th.dataset.key;
+  if (st.sortKey === k) st.sortDir *= -1; else { st.sortKey = k; st.sortDir = 1; }
+  renderTable();
+});
+
+refresh();
+</script>
+</body>
+</html>

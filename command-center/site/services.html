@@ -1,0 +1,124 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Service guide Â· Shellkode</title>
+<link rel="icon" href="/assets/shellkode-logo.png">
+<link rel="stylesheet" href="/assets/site.css">
+</head>
+<body>
+<header class="topbar" id="topbar"></header>
+
+<main class="wrap">
+  <div class="page-head">
+    <div>
+      <div class="eyebrow">Service guide</div>
+      <h1>What each service does</h1>
+      <p class="lead">The AWS services behind this dashboard, what each one reports, what it costs, and whether it is enabled in this account.</p>
+    </div>
+    <div class="meta" id="region"></div>
+  </div>
+
+  <div class="svc-grid" id="grid"></div>
+
+  <footer>Costs quoted are AWS list prices in US East (N. Virginia). Check the AWS pricing pages before making budget decisions.</footer>
+</main>
+
+<script src="/data.js"></script>
+<script src="/assets/common.js"></script>
+<script>
+const D = SH.data();
+SH.nav("services");
+document.getElementById("region").textContent = `Account ${SH.maskAcct(D.meta?.account)} Â· Region ${D.meta?.region || ""}`;
+
+const SERVICES = [
+  {
+    code: "SH", name: "AWS Security Hub", cat: "Security posture", accent: "linear-gradient(135deg,#00aeef,#3b82f6)", enabled: true,
+    what: "Collects security findings from many AWS services into one place and checks the account against security standards.",
+    reports: ["Findings from GuardDuty, Inspector, Config, and Access Analyzer", "Control checks from the AWS Foundational Security Best Practices and CIS standards", "Severity, affected resource, and remediation steps"],
+    cost: "Charged per security check and per finding ingested. 30-day free trial. Check the Security Hub pricing page for current rates."
+  },
+  {
+    code: "GD", name: "Amazon GuardDuty", cat: "Threat detection", accent: "linear-gradient(135deg,#ff8a3d,#ff4d6d)", enabled: true,
+    what: "Watches account activity for signs of compromise, such as unusual API calls, suspicious logins, and connections to known malicious addresses.",
+    reports: ["Threat findings from CloudTrail events, VPC flow logs, and DNS logs", "Optional protections are off here: S3, EKS, runtime, malware, RDS, Lambda"],
+    cost: "30-day free trial, then charged by the volume of events analyzed. Optional protections add cost, so they stay off until needed."
+  },
+  {
+    code: "IN", name: "Amazon Inspector", cat: "Vulnerability scanning", accent: "linear-gradient(135deg,#8b5cf6,#ec4899)", enabled: true,
+    what: "Scans EC2 instances, container images in ECR, and Lambda functions for known software vulnerabilities (CVEs).",
+    reports: ["CVE findings with severity and the affected package or image", "EC2 scanning needs the SSM agent and the AmazonSSMManagedInstanceCore role on each instance"],
+    cost: "About $1.25 per EC2 instance per month, $0.30 per Lambda function per month, and $0.09 per new ECR image scanned."
+  },
+  {
+    code: "CF", name: "AWS Config", cat: "Configuration and inventory", accent: "linear-gradient(135deg,#34d399,#0ea5e9)", enabled: true,
+    what: "Records the configuration of every supported resource and when it changed. This is the source of the resource inventory on this site.",
+    reports: ["Resource inventory by type, name, ID, and tags", "Configuration history used by Security Hub's compliance checks"],
+    cost: "$0.003 per configuration item recorded and $0.001 per rule evaluation. Cost rises with how often resources change."
+  },
+  {
+    code: "CT", name: "AWS CloudTrail", cat: "Audit logging", accent: "linear-gradient(135deg,#fbbf24,#f97316)", enabled: true,
+    what: "Logs every API call made in the account: who did what, from where, and when. It is the audit trail for investigations.",
+    reports: ["Management events (create, change, delete) in one trail", "Logs stored in a private S3 bucket in ap-south-1"],
+    cost: "One trail of management events is free. Data events (for example, S3 object access) cost extra and are off here."
+  },
+  {
+    code: "AA", name: "IAM Access Analyzer", cat: "Access control", accent: "linear-gradient(135deg,#22d3ee,#6366f1)", enabled: true,
+    what: "Finds resources shared outside the account, such as buckets or roles that another account or the public can reach, plus unused access.",
+    reports: ["External access findings", "Unused roles and permissions (findings feed Security Hub)"],
+    cost: "Free to use."
+  },
+  {
+    code: "MA", name: "Amazon Macie", cat: "Sensitive data (optional)", accent: "linear-gradient(135deg,#a3e635,#22c55e)", enabled: false,
+    what: "Finds sensitive data, such as personal information or credentials, stored in S3 buckets.",
+    reports: ["Buckets that are unencrypted, public, or shared", "Sensitive data discovered in objects"],
+    cost: "$0.10 per S3 bucket per month, plus $1 per GB inspected. 30-day free trial. Not enabled, because the account has no sensitive-data workload yet."
+  },
+  {
+    code: "CE", name: "AWS Cost Explorer", cat: "Billing and FinOps", accent: "linear-gradient(135deg,#38bdf8,#34d399)", enabled: true,
+    what: "Reports spend by service, day, and usage type. This site uses it for every chart on the Cost page.",
+    reports: ["Daily unblended cost by service", "Usage-type breakdown and a month-end forecast once there is enough history"],
+    cost: "Each API request costs $0.01. The dashboard build makes about three requests per run."
+  },
+  {
+    code: "S3", name: "Amazon S3", cat: "Storage (dashboard hosting)", accent: "linear-gradient(135deg,#f59e0b,#84cc16)", enabled: true,
+    what: "Stores the dashboard pages, the logo, and the data file. The bucket blocks all public access; only CloudFront can read it.",
+    reports: ["Hosted pages: login, overview, security, cost, inventory, services"],
+    cost: "Storage and requests are a few cents per month at this size."
+  },
+  {
+    code: "CDN", name: "Amazon CloudFront", cat: "HTTPS delivery and access control", accent: "linear-gradient(135deg,#60a5fa,#a78bfa)", enabled: true,
+    what: "Serves the site over HTTPS at <your-domain> and checks the session cookie before any page loads.",
+    reports: ["Session check on every page except the login page", "Login requests forwarded to the sign-in function"],
+    cost: "Charged per request and data transfer. Small at this traffic level."
+  },
+  {
+    code: "LA", name: "AWS Lambda", cat: "Sign-in service", accent: "linear-gradient(135deg,#f472b6,#fb7185)", enabled: true,
+    what: "Runs the sign-in check. It compares the password against the value stored in Systems Manager and issues a signed session cookie that lasts 8 hours.",
+    reports: ["Sign-in and sign-out requests only"],
+    cost: "Billed per request and duration. At this traffic level, the cost is negligible."
+  },
+  {
+    code: "SM", name: "AWS Systems Manager", cat: "Secrets and agent management", accent: "linear-gradient(135deg,#94a3b8,#475569)", enabled: true,
+    what: "Stores the login password and signing key as encrypted parameters. Inspector also uses its agent to scan EC2 instances.",
+    reports: ["Encrypted parameters for the sign-in service", "Patch and agent status (when Patch Manager is used)"],
+    cost: "Standard SecureString parameters are free. Advanced features and some agent-based features carry charges."
+  }
+];
+
+document.getElementById("grid").innerHTML = SERVICES.map(s => `
+  <article class="svc" style="--accent:${s.accent}">
+    <span class="status ${s.enabled ? "" : "off"}">${s.enabled ? "Enabled" : "Not enabled"}</span>
+    <div class="badge">${s.code}</div>
+    <div class="cat">${SH.esc(s.cat)}</div>
+    <h3>${SH.esc(s.name)}</h3>
+    <p>${SH.esc(s.what)}</p>
+    <ul>${s.reports.map(r => `<li>${SH.esc(r)}</li>`).join("")}</ul>
+    <div class="cost"><strong>Cost:</strong> ${SH.esc(s.cost)}</div>
+  </article>`).join("");
+</script>
+</body>
+</html>
+

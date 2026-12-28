@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Client portfolio · Shellkode</title>
+<link rel="icon" href="/assets/shellkode-logo.png">
+<link rel="stylesheet" href="/assets/site.css">
+</head>
+<body>
+<header class="topbar" id="topbar"></header>
+
+<main class="wrap">
+  <div class="page-head">
+    <div>
+      <div class="eyebrow">Client portfolio</div>
+      <h1>All client workspaces</h1>
+      <p class="lead">Every client onboarded to Shellkode. Live clients show their latest measurements. Pending clients have not yet approved access to their AWS accounts.</p>
+    </div>
+    <div class="meta" id="generated"></div>
+  </div>
+
+  <div class="kpis" id="kpis"></div>
+
+  <section class="panel">
+    <h2>Clients</h2>
+    <div class="hint">Select a live client to open its workspace. Pending clients show when onboarding is complete.</div>
+    <div class="client-grid" id="clients"></div>
+  </section>
+
+  <footer>Client list: clients/registry.json · Onboarding steps are in the service guide</footer>
+</main>
+
+<script src="/data.js"></script>
+<script src="/assets/common.js"></script>
+<script>
+SH.nav("clients");
+const D = SH.data();
+const palette = ["#00aeef", "#2563eb", "#7c3aed", "#0ea5e9", "#14b8a6", "#f59e0b", "#ef4444", "#8b5cf6", "#10b981", "#f97316", "#6366f1", "#06b6d4"];
+
+// Figures for the internal account come from the data file. Other clients have no data until onboarded.
+function internalFigures() {
+  const findings = D.findings || [];
+  const c = SH.sevCounts(findings);
+  const items = (D.inventory && D.inventory.items) || [];
+  const rows = (D.cost && D.cost.rows) || [];
+  const mtd = rows.filter(r => r.date >= SH.monthStart()).reduce((s, r) => s + r.amount, 0);
+  return {
+    risk: SH.risk(findings),
+    critical: (c.CRITICAL || 0) + (c.HIGH || 0),
+    resources: items.length,
+    spend: rows.length ? SH.money(mtd) : "n/a",
+    asOf: D.meta && D.meta.generated ? D.meta.generated : ""
+  };
+}
+
+fetch("/clients/registry.json", { cache: "no-cache" }).then(r => r.json()).then(reg => {
+  const clients = reg.clients || [];
+  const live = clients.filter(c => c.status === "live").length;
+  document.getElementById("generated").textContent = `Registry updated ${reg.updatedAt || ""}`;
+  document.getElementById("kpis").innerHTML = [
+    SH.kpi("Clients", clients.length, "onboarded or planned", "#2563eb"),
+    SH.kpi("Live", live, "measurements available", "#12946b"),
+    SH.kpi("Awaiting onboarding", clients.length - live, "access not yet approved", "#ea580c")
+  ].join("");
+
+  const fig = internalFigures();
+  document.getElementById("clients").innerHTML = clients.map((c, i) => {
+    const accent = palette[i % palette.length];
+    const isLive = c.status === "live";
+    const figs = isLive ? `
+      <div class="figs">
+        <div>Risk index<b>${fig.risk}</b></div>
+        <div>Critical + high<b>${fig.critical}</b></div>
+        <div>Resources<b>${fig.resources}</b></div>
+        <div>Month-to-date<b style="font-size:15px">${fig.spend}</b></div>
+      </div>
+      <div class="sub">Snapshot ${SH.esc(fig.asOf)}</div>` : `
+      <div class="sub">No AWS access yet. Reports start once the client approves the read-only role.</div>`;
+    const link = isLive ? `href="/index.html"` : "";
+    return `
+      <a class="client" style="--accent:${accent};text-decoration:none;color:inherit;${isLive ? "" : "opacity:.85"}" ${link}>
+        <span class="badge-status ${isLive ? "live" : "pending"}">${isLive ? "Live" : "Awaiting onboarding"}</span>
+        <h3>${SH.esc(c.name)}</h3>
+        <div class="sub">${c.type === "internal" ? "Internal account" : "Client"}${c.regions && c.regions.length ? " · " + SH.esc(c.regions.join(", ")) : ""}</div>
+        ${figs}
+      </a>`;
+  }).join("");
+}).catch(() => {
+  document.getElementById("clients").innerHTML = `<div class="empty">Could not load the client registry.</div>`;
+});
+</script>
+</body>
+</html>

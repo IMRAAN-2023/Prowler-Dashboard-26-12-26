@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Resource inventory · Shellkode</title>
+<link rel="icon" href="/assets/shellkode-logo.png">
+<link rel="stylesheet" href="/assets/site.css">
+</head>
+<body>
+<header class="topbar" id="topbar"></header>
+
+<main class="wrap">
+  <div class="page-head">
+    <div>
+      <div class="eyebrow">Asset inventory</div>
+      <h1>Resource inventory</h1>
+      <p class="lead">Every resource AWS Config has recorded in this region. Click a type to filter, or search by name, ID, or tag.</p>
+    </div>
+    <div class="meta" id="snapshot"></div>
+  </div>
+
+  <div class="kpis" id="kpis"></div>
+
+  <div class="grid2">
+    <section class="panel">
+      <h2>Resources by type</h2>
+      <div class="hint">Click a type to filter the table.</div>
+      <div id="types"></div>
+    </section>
+    <section class="panel">
+      <h2>Resources</h2>
+      <div class="hint" id="region"></div>
+      <div class="toolbar">
+        <input type="search" id="search" placeholder="Search name, resource ID, or tag">
+        <button class="btn" id="clearBtn">Clear</button>
+      </div>
+      <div class="tablewrap" style="max-height:480px">
+        <table>
+          <thead><tr><th>Type</th><th>Name</th><th>Resource ID</th><th>Tags</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <div class="note" id="count"></div>
+    </section>
+  </div>
+
+  <footer>Source: AWS Config (recorded configuration items)</footer>
+</main>
+
+<script src="/data.js"></script>
+<script src="/assets/common.js"></script>
+<script>
+const D = SH.data();
+const inv = D.inventory || {};
+const items = [].concat(inv.items || []);
+SH.nav("inventory");
+document.getElementById("snapshot").textContent = `Snapshot ${inv.asOf || D.meta?.generated || ""}`;
+document.getElementById("region").textContent = `Region ${D.meta?.region || ""}. Other regions need their own AWS Config recorder to appear here.`;
+
+let type = null, q = "";
+
+if (!inv.ok) {
+  document.getElementById("kpis").innerHTML = `<div class="panel" style="width:100%"><div class="empty">${SH.esc(inv.error)}</div></div>`;
+} else {
+  const typeMap = {};
+  items.forEach(i => typeMap[i.type] = (typeMap[i.type] || 0) + 1);
+  const tagged = items.filter(i => i.tags).length;
+  document.getElementById("kpis").innerHTML = [
+    SH.kpi("Resources", items.length, "recorded by AWS Config", "#00aeef"),
+    SH.kpi("Resource types", Object.keys(typeMap).length, "distinct AWS types", "#8b5cf6"),
+    SH.kpi("Regions covered", new Set(items.map(i => i.region)).size, D.meta?.region || "", "#34d399"),
+    SH.kpi("Tagged", tagged, `${items.length - tagged} without tags`, "#fbbf24")
+  ].join("");
+
+  function renderTypes() {
+    const list = Object.entries(typeMap).sort((a, b) => b[1] - a[1]);
+    const max = list.length ? list[0][1] : 1;
+    document.getElementById("types").innerHTML = list.map(([t, n]) => `
+      <div class="row ${type === t ? "active" : ""}" data-type="${SH.esc(t)}">
+        <span class="nm" title="${SH.esc(t)}">${SH.esc(SH.friendly(t))}</span>
+        <span class="track"><span data-w="${(n / max * 100).toFixed(1)}"></span></span>
+        <span class="amt" style="min-width:40px">${n}</span>
+      </div>`).join("");
+    document.querySelectorAll("#types .row").forEach(el => el.onclick = () => {
+      type = type === el.dataset.type ? null : el.dataset.type; refresh();
+    });
+  }
+
+  function renderRows() {
+    const ql = q.toLowerCase();
+    const rows = items.filter(i => (!type || i.type === type) && (!ql || [i.name, i.id, i.tags, i.type].join(" ").toLowerCase().includes(ql)));
+    document.getElementById("rows").innerHTML = rows.length ? rows.map(i => `
+      <tr><td>${SH.esc(SH.friendly(i.type))}</td>
+      <td>${SH.esc(i.name) || "<span class='muted'>(no name)</span>"}</td>
+      <td><code>${SH.esc(i.id)}</code></td>
+      <td class="muted">${SH.esc(i.tags) || "none"}</td></tr>`).join("")
+      : `<tr><td colspan="4" class="empty">No resources match these filters.</td></tr>`;
+    document.getElementById("count").textContent = `Showing ${rows.length} of ${items.length} resources${type ? " · type: " + SH.friendly(type) : ""}`;
+  }
+
+  function refresh() { renderTypes(); renderRows(); SH.animateBars(document); }
+  document.getElementById("search").addEventListener("input", e => { q = e.target.value.trim(); renderRows(); });
+  document.getElementById("clearBtn").onclick = () => { type = null; q = ""; document.getElementById("search").value = ""; refresh(); };
+  refresh();
+}
+</script>
+</body>
+</html>

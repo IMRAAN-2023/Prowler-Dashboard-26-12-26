@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "updatedAt": "YYYY-MM-DD",
+  "clients": [
+    { "id": "internal-account", "name": "Internal account", "type": "internal", "status": "live", "organization": null, "accountCount": 1, "regions": ["ap-south-1"] },
+    { "id": "client-a", "name": "Client A", "type": "client", "status": "pending", "organization": null, "accountCount": 0, "regions": [] },
+    { "id": "client-b", "name": "Client B", "type": "client", "status": "pending", "organization": null, "accountCount": 0, "regions": [] }
+  ]
+}

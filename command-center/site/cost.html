@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Cost analysis · Shellkode</title>
+<link rel="icon" href="/assets/shellkode-logo.png">
+<link rel="stylesheet" href="/assets/site.css">
+</head>
+<body>
+<header class="topbar" id="topbar"></header>
+
+<main class="wrap">
+  <div class="page-head">
+    <div>
+      <div class="eyebrow">FinOps</div>
+      <h1>Cost analysis</h1>
+      <p class="lead">Where the money goes. Click a service to see its daily spend and the usage types behind its bill, which show where to optimize.</p>
+    </div>
+    <div class="meta" id="snapshot"></div>
+  </div>
+
+  <div class="kpis" id="kpis"></div>
+
+  <div class="grid2">
+    <section class="panel">
+      <h2>Spend by service · last 30 days</h2>
+      <div class="hint">Share of total spend. Security tools are tagged.</div>
+      <div id="services"></div>
+    </section>
+    <section class="panel">
+      <h2 id="chartTitle">Daily spend · all services</h2>
+      <div class="hint" id="chartHint">Each bar is one day. Hover for the exact amount.</div>
+      <div class="chart" id="chart"></div>
+      <div class="axis"><span id="axStart"></span><span id="axEnd"></span></div>
+      <div id="usage" style="margin-top:16px"></div>
+    </section>
+  </div>
+
+  <section class="panel">
+    <h2>How to read this</h2>
+    <div class="hint">Cost Explorer reports the most recent days as estimates, and it can take up to 24 hours for new charges to appear. Compare totals with the Billing console, which also applies credits.</div>
+    <div class="note" id="costNote"></div>
+  </section>
+
+  <footer>Source: AWS Cost Explorer (UnblendedCost, daily, USD)</footer>
+</main>
+
+<script src="/data.js"></script>
+<script src="/assets/common.js"></script>
+<script>
+const D = SH.data();
+const cost = D.cost || {};
+SH.nav("cost");
+document.getElementById("snapshot").textContent = `Snapshot ${cost.asOf || D.meta?.generated || ""}`;
+
+let sel = null;
+const rows = [].concat(cost.rows || []);
+const usage = [].concat(cost.usage || []);
+
+if (!cost.ok || !rows.length) {
+  document.getElementById("kpis").innerHTML = `<div class="panel" style="width:100%"><div class="empty">${SH.esc(cost.ok ? "No spend recorded yet. Cost Explorer can take up to 24 hours to show new charges." : cost.error)}</div></div>`;
+  document.getElementById("services").innerHTML = "";
+  document.getElementById("chart").innerHTML = "";
+  document.getElementById("costNote").textContent = cost.error || "";
+} else {
+  const mtd = rows.filter(r => r.date >= SH.monthStart()).reduce((s, r) => s + r.amount, 0);
+  const total30 = rows.reduce((s, r) => s + r.amount, 0);
+  const secTotal = rows.filter(r => SH.SECURITY_RE.test(r.service)).reduce((s, r) => s + r.amount, 0);
+  const forecast = cost.forecastRemaining == null ? null : mtd + cost.forecastRemaining;
+  document.getElementById("kpis").innerHTML = [
+    SH.kpi("Month to date", SH.money(mtd), "", "#34d399"),
+    SH.kpi("Last 30 days", SH.money(total30), "", "#00aeef"),
+    SH.kpi("Forecast, month end", forecast == null ? "n/a" : SH.money(forecast), forecast == null ? "needs more billing history" : "approximate", "#8b5cf6"),
+    SH.kpi("Security tools, 30 days", SH.money(secTotal), "GuardDuty, Inspector, Config and more", "#fbbf24")
+  ].join("");
+
+  const svc = {};
+  rows.forEach(r => svc[r.service] = (svc[r.service] || 0) + r.amount);
+  const list = Object.entries(svc).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+  const max = list.length ? list[0][1] : 1;
+
+  function renderServices() {
+    document.getElementById("services").innerHTML = list.map(([name, v]) => `
+      <div class="row ${sel === name ? "active" : ""}" data-svc="${SH.esc(name)}">
+        <span class="nm" title="${SH.esc(name)}">${SH.esc(name)}${SH.SECURITY_RE.test(name) ? '<span class="tag">security</span>' : ""}</span>
+        <span class="track"><span data-w="${(v / max * 100).toFixed(1)}"></span></span>
+        <span class="amt">${SH.money(v)}</span>
+        <span class="pc">${total30 ? (v / total30 * 100).toFixed(1) : "0.0"}%</span>
+      </div>`).join("");
+    document.querySelectorAll("#services .row").forEach(el => el.onclick = () => {
+      sel = sel === el.dataset.svc ? null : el.dataset.svc; refresh();
+    });
+  }
+
+  function renderChart() {
+    const byDay = {};
+    rows.forEach(r => { if (sel && r.service !== sel) return; byDay[r.date] = (byDay[r.date] || 0) + r.amount; });
+    const days = Object.keys(byDay).sort();
+    const vals = days.map(d => byDay[d]);
+    const dmax = Math.max(...vals, 0.000001);
+    document.getElementById("chartTitle").textContent = sel ? `Daily spend · ${sel}` : "Daily spend · all services";
+    document.getElementById("chartHint").textContent = sel ? "Click the service again to return to all services." : "Each bar is one day. Hover for the exact amount.";
+    document.getElementById("chart").innerHTML = days.map((d, i) => `<div class="b" data-h="${(vals[i] / dmax * 100).toFixed(1)}" title="${d}: ${SH.money(vals[i])}"></div>`).join("");
+    document.getElementById("axStart").textContent = days[0] || "";
+    document.getElementById("axEnd").textContent = days[days.length - 1] || "";
+  }
+
+  function renderUsage() {
+    const el = document.getElementById("usage");
+    if (!sel) { el.innerHTML = `<div class="hint">Select a service above to see its usage types.</div>`; return; }
+    const ut = usage.filter(u => u.service === sel).sort((a, b) => b.amount - a.amount);
+    const tot = ut.reduce((s, u) => s + u.amount, 0), top = ut.slice(0, 10), umax = top.length ? top[0].amount : 1;
+    el.innerHTML = `<div class="subhead">Top usage types · ${SH.esc(sel)}</div>` + (top.length ? top.map(u => `
+      <div class="row">
+        <span class="nm" title="${SH.esc(u.usageType)}">${SH.esc(u.usageType)}</span>
+        <span class="track"><span data-w="${(u.amount / umax * 100).toFixed(1)}"></span></span>
+        <span class="amt">${SH.money(u.amount)}</span>
+        <span class="pc">${tot ? (u.amount / tot * 100).toFixed(1) : "0.0"}%</span>
+      </div>`).join("") : `<div class="empty">No usage detail for this service.</div>`);
+  }
+
+  function refresh() { renderServices(); renderChart(); renderUsage(); SH.animateBars(document); }
+  refresh();
+  document.getElementById("costNote").textContent = `Source: AWS Cost Explorer, UnblendedCost, daily. Recent days are estimates. Snapshot ${cost.asOf || ""}.`;
+}
+</script>
+</body>
+</html>
